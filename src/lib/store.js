@@ -41,10 +41,6 @@ async function desktopDb() {
         FOREIGN KEY(sale_id) REFERENCES sales(id)
       )`);
       await db.execute(`CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL)`);
-      const products = await db.select('SELECT COUNT(*) AS count FROM products');
-      if (!Number(products?.[0]?.count)) {
-        for (const p of seedProducts) await upsertProductSql(db, p);
-      }
       const users = await db.select('SELECT COUNT(*) AS count FROM users');
       if (!Number(users?.[0]?.count)) {
         for (const u of seedUsers) { const passwordHash = await invoke('hash_password', { password: u.password }); await db.execute('INSERT INTO users(id,username,name,role,password_hash) VALUES(?,?,?,?,?)', [u.id, u.username, u.name, u.role, passwordHash]); }
@@ -52,10 +48,6 @@ async function desktopDb() {
       const settings = await db.select('SELECT COUNT(*) AS count FROM settings');
       if (!Number(settings?.[0]?.count)) {
         for (const [key, value] of Object.entries(defaultSettings)) await db.execute('INSERT INTO settings(key,value) VALUES(?,?)', [key, String(value)]);
-      }
-      const sales = await db.select('SELECT COUNT(*) AS count FROM sales');
-      if (!Number(sales?.[0]?.count)) {
-        for (const sale of seedSales) await insertSaleSql(db, sale, false);
       }
       return db;
     })();
@@ -67,18 +59,6 @@ async function upsertProductSql(db, p) {
   await db.execute(`INSERT INTO products(id,name,category,unit,price,stock,available,allow_fraction,wholesale_min,wholesale_price,description,photo)
     VALUES(?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET name=excluded.name,category=excluded.category,unit=excluded.unit,price=excluded.price,stock=excluded.stock,available=excluded.available,allow_fraction=excluded.allow_fraction,wholesale_min=excluded.wholesale_min,wholesale_price=excluded.wholesale_price,description=excluded.description,photo=excluded.photo`,
   [p.id, p.name, p.category, p.unit, p.price, p.stock, p.available ? 1 : 0, p.allowFraction ? 1 : 0, p.wholesaleMin || 0, p.wholesalePrice || 0, p.description || '', p.photo || '']);
-}
-
-async function insertSaleSql(db, sale, updateStock = true) {
-  await db.execute('INSERT INTO sales(id,created_at,cashier,payment_method,subtotal,total,paid,change_amount) VALUES(?,?,?,?,?,?,?,?)',
-    [sale.id, sale.createdAt, sale.cashier, sale.paymentMethod, sale.subtotal, sale.total, sale.paid, sale.change]);
-  for (const item of sale.items) {
-    if (updateStock && item.productId) {
-      const result = await db.execute('UPDATE products SET stock=stock-? WHERE id=? AND stock>=?', [item.quantity, item.productId, item.quantity]);
-      if (result.rowsAffected !== 1) throw new Error(`Stok tidak cukup untuk ${item.name}`);
-    }
-    await db.execute('INSERT INTO sale_items(sale_id,product_id,name,unit,price,quantity) VALUES(?,?,?,?,?,?)', [sale.id, item.productId, item.name, item.unit, item.price, item.quantity]);
-  }
 }
 
 export async function loadStore() {
@@ -142,15 +122,8 @@ export async function completeSale(sale) {
     }
     state.sales.unshift(sale); browserWrite(state); return;
   }
-  const db = await desktopDb();
-  await db.execute('BEGIN IMMEDIATE');
-  try {
-    await insertSaleSql(db, sale, true);
-    await db.execute('COMMIT');
-  } catch (error) {
-    await db.execute('ROLLBACK');
-    throw error;
-  }
+  await desktopDb();
+  await invoke('complete_sale', { sale });
 }
 
 export async function saveSettings(settings) {

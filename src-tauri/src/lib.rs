@@ -1,3 +1,4 @@
+mod sale;
 use argon2::password_hash::{PasswordHash, PasswordHasher, PasswordVerifier, SaltString};
 use rand_core::OsRng;
 use argon2::Argon2;
@@ -26,7 +27,7 @@ fn verify_password(password: String, hash: String) -> bool {
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_sql::Builder::default().build())
-        .invoke_handler(tauri::generate_handler![hash_password, verify_password])
+        .invoke_handler(tauri::generate_handler![hash_password, verify_password, sale::complete_sale])
         .run(tauri::generate_context!())
         .expect("Gagal menjalankan UsahaKita Desktop");
 }
