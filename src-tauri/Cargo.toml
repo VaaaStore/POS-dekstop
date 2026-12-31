@@ -1,0 +1,21 @@
+[package]
+name = "ruangkasir-desktop"
+version = "1.0.0"
+description = "UsahaKita Desktop POS"
+authors = ["UsahaKita POS Builder"]
+edition = "2021"
+
+[lib]
+name = "ruangkasir_desktop_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }
+tauri-plugin-sql = { version = "2", features = ["sqlite"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+argon2 = "0.5"
+rand_core = { version = "0.6", features = ["getrandom"] }

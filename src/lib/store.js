@@ -1,0 +1,185 @@
+import Database from '@tauri-apps/plugin-sql';
+import { invoke } from '@tauri-apps/api/core';
+import { seedProducts, seedSales, seedUsers, defaultSettings } from './data';
+
+const isDesktop = () => Boolean(window.__TAURI_INTERNALS__ && window.__TAURI_INTERNALS__.metadata);
+let dbPromise;
+
+const clone = (value) => JSON.parse(JSON.stringify(value));
+const browserRead = () => {
+  const raw = localStorage.getItem('usahakita-state-v1');
+  if (raw) return JSON.parse(raw);
+  const initial = { products: clone(seedProducts), sales: clone(seedSales), users: clone(seedUsers), settings: clone(defaultSettings) };
+  localStorage.setItem('usahakita-state-v1', JSON.stringify(initial));
+  return initial;
+};
+const browserWrite = (state) => localStorage.setItem('usahakita-state-v1', JSON.stringify(state));
+
+async function desktopDb() {
+  if (!dbPromise) {
+    dbPromise = (async () => {
+      const db = await Database.load('sqlite:usahakita.db');
+      await db.execute('PRAGMA foreign_keys = ON');
+      await db.execute(`CREATE TABLE IF NOT EXISTS products (
+        id TEXT PRIMARY KEY, name TEXT NOT NULL, category TEXT NOT NULL, unit TEXT NOT NULL,
+        price INTEGER NOT NULL, stock REAL NOT NULL DEFAULT 0, available INTEGER NOT NULL DEFAULT 1,
+        allow_fraction INTEGER NOT NULL DEFAULT 0, wholesale_min REAL NOT NULL DEFAULT 0,
+        wholesale_price INTEGER NOT NULL DEFAULT 0, description TEXT DEFAULT '', photo TEXT DEFAULT ''
+      )`);
+      await db.execute(`CREATE TABLE IF NOT EXISTS users (
+        id TEXT PRIMARY KEY, username TEXT NOT NULL UNIQUE, name TEXT NOT NULL,
+        role TEXT NOT NULL, password_hash TEXT NOT NULL
+      )`);
+      await db.execute(`CREATE TABLE IF NOT EXISTS sales (
+        id TEXT PRIMARY KEY, created_at TEXT NOT NULL, cashier TEXT NOT NULL,
+        payment_method TEXT NOT NULL, subtotal INTEGER NOT NULL, total INTEGER NOT NULL,
+        paid INTEGER NOT NULL, change_amount INTEGER NOT NULL
+      )`);
+      await db.execute(`CREATE TABLE IF NOT EXISTS sale_items (
+        id INTEGER PRIMARY KEY AUTOINCREMENT, sale_id TEXT NOT NULL, product_id TEXT,
+        name TEXT NOT NULL, unit TEXT NOT NULL, price INTEGER NOT NULL, quantity REAL NOT NULL,
+        FOREIGN KEY(sale_id) REFERENCES sales(id)
+      )`);
+      await db.execute(`CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL)`);
+      const products = await db.select('SELECT COUNT(*) AS count FROM products');
+      if (!Number(products?.[0]?.count)) {
+        for (const p of seedProducts) await upsertProductSql(db, p);
+      }
+      const users = await db.select('SELECT COUNT(*) AS count FROM users');
+      if (!Number(users?.[0]?.count)) {
+        for (const u of seedUsers) { const passwordHash = await invoke('hash_password', { password: u.password }); await db.execute('INSERT INTO users(id,username,name,role,password_hash) VALUES(?,?,?,?,?)', [u.id, u.username, u.name, u.role, passwordHash]); }
+      }
+      const settings = await db.select('SELECT COUNT(*) AS count FROM settings');
+      if (!Number(settings?.[0]?.count)) {
+        for (const [key, value] of Object.entries(defaultSettings)) await db.execute('INSERT INTO settings(key,value) VALUES(?,?)', [key, String(value)]);
+      }
+      const sales = await db.select('SELECT COUNT(*) AS count FROM sales');
+      if (!Number(sales?.[0]?.count)) {
+        for (const sale of seedSales) await insertSaleSql(db, sale, false);
+      }
+      return db;
+    })();
+  }
+  return dbPromise;
+}
+
+async function upsertProductSql(db, p) {
+  await db.execute(`INSERT INTO products(id,name,category,unit,price,stock,available,allow_fraction,wholesale_min,wholesale_price,description,photo)
+    VALUES(?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET name=excluded.name,category=excluded.category,unit=excluded.unit,price=excluded.price,stock=excluded.stock,available=excluded.available,allow_fraction=excluded.allow_fraction,wholesale_min=excluded.wholesale_min,wholesale_price=excluded.wholesale_price,description=excluded.description,photo=excluded.photo`,
+  [p.id, p.name, p.category, p.unit, p.price, p.stock, p.available ? 1 : 0, p.allowFraction ? 1 : 0, p.wholesaleMin || 0, p.wholesalePrice || 0, p.description || '', p.photo || '']);
+}
+
+async function insertSaleSql(db, sale, updateStock = true) {
+  await db.execute('INSERT INTO sales(id,created_at,cashier,payment_method,subtotal,total,paid,change_amount) VALUES(?,?,?,?,?,?,?,?)',
+    [sale.id, sale.createdAt, sale.cashier, sale.paymentMethod, sale.subtotal, sale.total, sale.paid, sale.change]);
+  for (const item of sale.items) {
+    if (updateStock && item.productId) {
+      const result = await db.execute('UPDATE products SET stock=stock-? WHERE id=? AND stock>=?', [item.quantity, item.productId, item.quantity]);
+      if (result.rowsAffected !== 1) throw new Error(`Stok tidak cukup untuk ${item.name}`);
+    }
+    await db.execute('INSERT INTO sale_items(sale_id,product_id,name,unit,price,quantity) VALUES(?,?,?,?,?,?)', [sale.id, item.productId, item.name, item.unit, item.price, item.quantity]);
+  }
+}
+
+export async function loadStore() {
+  if (!isDesktop()) return browserRead();
+  const db = await desktopDb();
+  const [products, users, sales, settings, items] = await Promise.all([
+    db.select('SELECT * FROM products ORDER BY name'), db.select('SELECT * FROM users ORDER BY name'),
+    db.select('SELECT * FROM sales ORDER BY created_at DESC'), db.select('SELECT * FROM settings'),
+    db.select('SELECT * FROM sale_items ORDER BY id')
+  ]);
+  const settingsMap = { ...defaultSettings };
+  settings.forEach((s) => { settingsMap[s.key] = s.value; });
+  const saleList = sales.map((s) => ({
+    id: s.id, createdAt: s.created_at, cashier: s.cashier, paymentMethod: s.payment_method,
+    subtotal: s.subtotal, total: s.total, paid: s.paid, change: s.change_amount,
+    items: items.filter((i) => i.sale_id === s.id).map((i) => ({ productId: i.product_id, name: i.name, unit: i.unit, price: i.price, quantity: i.quantity }))
+  }));
+  return {
+    products: products.map((p) => ({ ...p, available: Boolean(p.available), allowFraction: Boolean(p.allow_fraction), wholesaleMin: p.wholesale_min, wholesalePrice: p.wholesale_price })),
+    users: users.map((u) => ({ id: u.id, username: u.username, name: u.name, role: u.role, password_hash: u.password_hash })), sales: saleList, settings: settingsMap
+  };
+}
+
+export async function authenticate(username, password) {
+  const state = await loadStore();
+  const user = state.users.find((u) => u.username.toLowerCase() === username.trim().toLowerCase());
+  if (!user) return null;
+  const valid = isDesktop() ? await invoke('verify_password', { password, hash: user.password_hash }) : user.password === password;
+  if (!valid) return null;
+  return { id: user.id, username: user.username, name: user.name, role: user.role };
+}
+
+export async function saveProduct(product) {
+  if (!isDesktop()) {
+    const state = browserRead();
+    const index = state.products.findIndex((p) => p.id === product.id);
+    if (index >= 0) state.products[index] = product; else state.products.unshift(product);
+    browserWrite(state);
+    return;
+  }
+  const db = await desktopDb();
+  await upsertProductSql(db, product);
+}
+
+export async function removeProduct(id) {
+  if (!isDesktop()) {
+    const state = browserRead(); state.products = state.products.filter((p) => p.id !== id); browserWrite(state); return;
+  }
+  const db = await desktopDb();
+  await db.execute('DELETE FROM products WHERE id=?', [id]);
+}
+
+export async function completeSale(sale) {
+  if (!isDesktop()) {
+    const state = browserRead();
+    for (const item of sale.items) {
+      const product = state.products.find((p) => p.id === item.productId);
+      if (!product) throw new Error(`Produk tidak ditemukan: ${item.name}`);
+      if (Number(product.stock) < Number(item.quantity)) throw new Error(`Stok tidak cukup untuk ${item.name}`);
+      product.stock = Number(product.stock) - Number(item.quantity);
+    }
+    state.sales.unshift(sale); browserWrite(state); return;
+  }
+  const db = await desktopDb();
+  await db.execute('BEGIN IMMEDIATE');
+  try {
+    await insertSaleSql(db, sale, true);
+    await db.execute('COMMIT');
+  } catch (error) {
+    await db.execute('ROLLBACK');
+    throw error;
+  }
+}
+
+export async function saveSettings(settings) {
+  if (!isDesktop()) {
+    const state = browserRead(); state.settings = settings; browserWrite(state); return;
+  }
+  const db = await desktopDb();
+  for (const [key, value] of Object.entries(settings)) {
+    await db.execute('INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value', [key, String(value)]);
+  }
+}
+
+export async function saveUser(user) {
+  if (!isDesktop()) {
+    const state = browserRead();
+    const index = state.users.findIndex((u) => u.id === user.id);
+    if (index >= 0) state.users[index] = user; else state.users.push(user);
+    browserWrite(state); return;
+  }
+  const db = await desktopDb();
+  const passwordHash = await invoke('hash_password', { password: user.password });
+  await db.execute('INSERT INTO users(id,username,name,role,password_hash) VALUES(?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET username=excluded.username,name=excluded.name,role=excluded.role,password_hash=excluded.password_hash',
+    [user.id, user.username, user.name, user.role, passwordHash]);
+}
+
+export function exportStore(state) {
+  const safeState = { ...state, users: (state.users || []).map(({ password, password_hash, ...user }) => user) };
+  const blob = new Blob([JSON.stringify(safeState, null, 2)], { type: 'application/json' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a'); a.href = url; a.download = `usahakita-backup-${new Date().toISOString().slice(0,10)}.json`; a.click();
+  URL.revokeObjectURL(url);
+}
