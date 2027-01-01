@@ -1,20 +1,6 @@
 @import "tailwindcss";
 
-/* UsahaKita Neo-Brutalism system */
-:root{--uk-bg:#FFFDF5;--uk-yellow:#FFD84D;--uk-green:#43D9A3;--uk-pink:#FF7895;--uk-blue:#8DCBFF;--uk-ink:#171717;--uk-white:#FFFFFF;--uk-shadow:5px 5px 0 #171717}
-body{background:var(--uk-bg);color:var(--uk-ink)}
-.panel,.stat-card,.mini-kpi,.history-stat,.pos-info,.login-card,.modal-card,.today-pill,.store-switch,.help-card,.data-backup-card{border:3px solid var(--uk-ink)!important;border-radius:14px!important;box-shadow:var(--uk-shadow)!important;background:var(--uk-white)}
-.btn{border:3px solid var(--uk-ink)!important;border-radius:10px!important;box-shadow:4px 4px 0 var(--uk-ink)!important;font-weight:800!important;color:var(--uk-ink)!important}
-.btn:active{transform:translate(3px,3px);box-shadow:1px 1px 0 var(--uk-ink)!important}
-.btn-primary{background:var(--uk-yellow)!important}.btn-secondary{background:var(--uk-blue)!important}.btn-danger{background:var(--uk-pink)!important}.btn-soft{background:var(--uk-green)!important}
-.input,.select-input,.textarea{border:3px solid var(--uk-ink)!important;border-radius:10px!important;background:var(--uk-white)!important;color:var(--uk-ink)!important}
-.input:focus,.select-input:focus,.textarea:focus{outline:3px solid var(--uk-green)!important;box-shadow:4px 4px 0 var(--uk-ink)!important}
-.stat-card:nth-child(1){background:var(--uk-yellow)!important}.stat-card:nth-child(2){background:var(--uk-green)!important}.stat-card:nth-child(3){background:var(--uk-blue)!important}.stat-card:nth-child(4){background:var(--uk-pink)!important}
-.stat-card,.mini-kpi,.history-stat{box-shadow:var(--uk-shadow)!important}
-.pos-product-card,.cart-item,.category-tab,.payment-methods button{border:3px solid var(--uk-ink)!important;border-radius:10px!important;box-shadow:3px 3px 0 var(--uk-ink)!important}
-.category-tab-active,.method-active{background:var(--uk-yellow)!important;color:var(--uk-ink)!important}
-.modal-backdrop{background:rgba(23,23,23,.62)!important;backdrop-filter:none!important}
-.qris-box{border:3px dashed var(--uk-ink);padding:12px;border-radius:12px;background:var(--uk-blue);margin:10px 0}
+.qris-box{border:1px dashed #9bb3a8;padding:12px;border-radius:12px;background:#f1f7f4;margin:10px 0}
 .qris-box .textarea{background:#fff!important;font-size:10px;min-height:90px}
 .qris-image{display:block;width:260px;height:260px;background:#fff;border:6px solid #fff;margin:14px auto;image-rendering:auto}
 
@@ -42,3 +28,29 @@ body{background:var(--uk-bg);color:var(--uk-ink)}
 @media(prefers-reduced-motion:reduce){*,*::before,*::after{scroll-behavior:auto!important;animation-duration:.01ms!important;animation-iteration-count:1!important;transition-duration:.01ms!important}}
 #receipt{display:none}
 @media print{body>*{display:none!important}body>#receipt{display:block!important;width:72mm;color:#000;font:11px/1.35 monospace}#receipt .r-head{text-align:center}#receipt .r-row{display:flex;justify-content:space-between;gap:6px}#receipt hr{border:0;border-top:1px dashed #000}@page{margin:3mm}body{background:#fff;min-width:0}}
+
+/* Tema bersih: kontras teks jelas, target klik besar, total belanja sebagai fokus utama */
+:root{--ink:#14241d;--muted:#56675f;--line:#dde5e1;--green:#0f8a63;--green-dark:#0b6b4d;--bg:#f4f6f5}
+body{background:var(--bg);color:var(--ink)}
+.panel,.stat-card,.mini-kpi,.history-stat,.pos-info{border:1px solid var(--line);border-radius:12px;box-shadow:none}
+.pos-product-card{border:1px solid var(--line);border-radius:10px;padding:12px}
+.pos-product-card:hover{border-color:var(--green)}
+.pos-product-card strong{font-size:14px}.pos-product-card span{font-size:12px;color:var(--muted)}
+.cart-item{border:0;border-bottom:1px solid var(--line);border-radius:0;padding:10px 0}
+.cart-item strong{font-size:14px}.cart-item span{font-size:12px;color:var(--muted)}
+.qty-control button{width:34px;height:34px}.qty-control b{font-size:15px;min-width:28px;text-align:center}
+.remove-cart{min-width:34px;min-height:34px}
+.category-tab,.payment-methods button{border:1px solid var(--line);border-radius:8px;min-height:38px;font-size:13px}
+.category-tab-active,.payment-methods button.method-active{background:var(--green-dark);border-color:var(--green-dark);color:#fff}
+.cart-total{background:#103527;border-radius:10px;padding:14px}
+.cart-checkout .cart-total span{color:#cfe5da;font-size:13px}
+.cart-checkout .cart-total strong{color:#fff;font-size:28px;font-variant-numeric:tabular-nums}
+.cart-checkout .field-label{font-size:12px}.cart-checkout .input-wrap{height:46px}.cart-checkout .input{font-size:18px;font-weight:700}
+.cart-checkout .change-row span{font-size:13px}.cart-checkout .change-row strong{font:800 20px inherit;font-family:inherit;color:var(--ink)}
+.input-wrap .input{border:0;box-shadow:none;outline:0}
+.input-wrap:focus-within{border-color:var(--green);box-shadow:0 0 0 3px rgba(15,138,99,.18)}
+.btn-primary{background:var(--green-dark);color:#fff}
+.pos-product-card span:has(>svg){color:#fff}
+.pos-product-card .product-thumb,.pos-product-card span:first-child:has(svg){color:var(--muted)}
+.pos-product-card span span:has(>svg){color:#fff}
+.cart-checkout .cart-total{border:0;margin:8px 0}
