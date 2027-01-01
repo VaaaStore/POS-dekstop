@@ -54,3 +54,12 @@ body{background:var(--bg);color:var(--ink)}
 .pos-product-card .product-thumb,.pos-product-card span:first-child:has(svg){color:var(--muted)}
 .pos-product-card span span:has(>svg){color:#fff}
 .cart-checkout .cart-total{border:0;margin:8px 0}
+
+.login-art{position:relative;overflow:hidden}.login-fx{position:absolute;inset:0;pointer-events:none;z-index:0}
+.login-art>*:not(.login-fx):not([class*=orb]):not([class*=ring]){position:relative;z-index:1}
+.excel-bar{display:flex;justify-content:flex-end}
+.kas-title{font-size:24px;font-weight:800}.kas-panel{padding:18px;display:flex;flex-direction:column;gap:10px;max-width:620px}
+.kas-row{display:flex;justify-content:space-between;gap:12px}.kas-strong{border-top:1px solid var(--line);padding-top:10px;font-size:17px}
+.kas-input{border:1px solid var(--line);border-radius:8px;padding:10px;font-size:20px;width:100%}.kas-button{min-height:46px;border-radius:10px}
+.kas-history{display:flex;flex-direction:column;border-bottom:1px solid var(--line);padding:8px 0;font-size:13px}
+@media(max-width:700px){.app-shell input,.app-shell select,.app-shell textarea{font-size:16px}.page-content{overflow-x:auto}}

@@ -1,3 +1,4 @@
+import { saveFile } from './save';
 import Database from '@tauri-apps/plugin-sql';
 import { invoke } from '@tauri-apps/api/core';
 import { seedProducts, seedSales, seedUsers, defaultSettings } from './data';
@@ -40,6 +41,7 @@ async function desktopDb() {
         name TEXT NOT NULL, unit TEXT NOT NULL, price INTEGER NOT NULL, quantity REAL NOT NULL,
         FOREIGN KEY(sale_id) REFERENCES sales(id)
       )`);
+      await db.execute('CREATE TABLE IF NOT EXISTS cash_sessions (id TEXT PRIMARY KEY, opened_at TEXT NOT NULL, opened_by TEXT, opening INTEGER NOT NULL, closed_at TEXT, closed_by TEXT, counted INTEGER)');
       await db.execute(`CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL)`);
       const users = await db.select('SELECT COUNT(*) AS count FROM users');
       if (!Number(users?.[0]?.count)) {
@@ -76,8 +78,9 @@ export async function loadStore() {
     subtotal: s.subtotal, total: s.total, paid: s.paid, change: s.change_amount,
     items: items.filter((i) => i.sale_id === s.id).map((i) => ({ productId: i.product_id, name: i.name, unit: i.unit, price: i.price, quantity: i.quantity }))
   }));
+  const sessions = (await db.select('SELECT * FROM cash_sessions ORDER BY opened_at DESC')).map((k) => ({ id: k.id, openedAt: k.opened_at, openedBy: k.opened_by, opening: k.opening, closedAt: k.closed_at, closedBy: k.closed_by, counted: k.counted }));
   return {
-    products: products.map((p) => ({ ...p, available: Boolean(p.available), allowFraction: Boolean(p.allow_fraction), wholesaleMin: p.wholesale_min, wholesalePrice: p.wholesale_price })),
+    sessions, products: products.map((p) => ({ ...p, available: Boolean(p.available), allowFraction: Boolean(p.allow_fraction), wholesaleMin: p.wholesale_min, wholesalePrice: p.wholesale_price })),
     users: users.map((u) => ({ id: u.id, username: u.username, name: u.name, role: u.role, password_hash: u.password_hash })), sales: saleList, settings: settingsMap
   };
 }
@@ -159,8 +162,28 @@ export async function removeUser(id) {
 
 export function exportStore(state) {
   const safeState = { ...state, users: (state.users || []).map(({ password, password_hash, ...user }) => user) };
-  const blob = new Blob([JSON.stringify(safeState, null, 2)], { type: 'application/json' });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a'); a.href = url; a.download = `usahakita-backup-${new Date().toISOString().slice(0,10)}.json`; a.click();
-  URL.revokeObjectURL(url);
+  return saveFile(`usahakita-backup-${new Date().toLocaleDateString('sv')}.json`, JSON.stringify(safeState, null, 2));
+}
+
+export async function openSession(opening, by) {
+  const session = { id: `KAS-${Date.now()}`, openedAt: new Date().toISOString(), openedBy: by, opening };
+  if (!isDesktop()) {
+    const state = browserRead(); state.sessions ||= [];
+    if (state.sessions.some((k) => !k.closedAt)) throw new Error('Kas masih terbuka');
+    state.sessions.unshift(session); return browserWrite(state);
+  }
+  const db = await desktopDb();
+  const result = await db.execute('INSERT INTO cash_sessions(id,opened_at,opened_by,opening) SELECT ?,?,?,? WHERE NOT EXISTS (SELECT 1 FROM cash_sessions WHERE closed_at IS NULL)', [session.id, session.openedAt, by, opening]);
+  if (!result.rowsAffected) throw new Error('Kas masih terbuka');
+}
+
+export async function closeSession(id, counted, by) {
+  const closedAt = new Date().toISOString();
+  if (!isDesktop()) {
+    const state = browserRead();
+    state.sessions = (state.sessions || []).map((k) => (k.id === id && !k.closedAt ? { ...k, counted, closedAt, closedBy: by } : k));
+    return browserWrite(state);
+  }
+  const db = await desktopDb();
+  await db.execute('UPDATE cash_sessions SET closed_at=?, closed_by=?, counted=? WHERE id=? AND closed_at IS NULL', [closedAt, by, counted, id]);
 }

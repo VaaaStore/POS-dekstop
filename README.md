@@ -30,7 +30,9 @@ Kebutuhan: Windows 10/11 64-bit dan WebView2 Runtime (umumnya sudah ada).
 - Login Admin dan Kasir; kata sandi disimpan sebagai hash Argon2.
 - Transaksi tunai dan QRIS, harga grosir, kembalian, dan struk.
 - Pengelolaan produk, stok, dan akun kasir.
-- Riwayat, laporan penjualan, ekspor CSV, dan backup JSON.
+- Kas harian: modal awal, penjualan tunai dan QRIS, uang akhir, dan selisih.
+- Riwayat, laporan, ekspor Excel (A4) dan CSV, serta backup JSON.
+- Versi Android (APK): data tersimpan per HP dan belum tersinkron dengan laptop; cetak struk belum didukung.
 - Data tersimpan lokal di SQLite (`%APPDATA%\id.ruangkasir.desktop`), tanpa perlu internet.
 
 ## Keterbatasan

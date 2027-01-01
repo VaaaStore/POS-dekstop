@@ -27,6 +27,8 @@ fn verify_password(password: String, hash: String) -> bool {
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_sql::Builder::default().build())
+        .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_fs::init())
         .invoke_handler(tauri::generate_handler![hash_password, verify_password, sale::complete_sale])
         .run(tauri::generate_context!())
         .expect("Gagal menjalankan UsahaKita Desktop");
