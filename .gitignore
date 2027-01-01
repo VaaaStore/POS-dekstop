@@ -9,3 +9,4 @@ src-tauri/target/
 *.db-wal
 *.exe
 *.msi
+src-tauri/gen/

@@ -1,1 +1,0 @@
-{"default":{"identifier":"default","description":"Kapabilitas utama UsahaKita Desktop","local":true,"windows":["main"],"permissions":["core:default","sql:default","sql:allow-execute","sql:allow-select","sql:allow-load"]}}
