@@ -44,8 +44,11 @@ jobs:
           # izin kamera (scan barcode dan selfie)
           sed -i 's|<application|<uses-permission android:name="android.permission.CAMERA" /><uses-feature android:name="android.hardware.camera" android:required="false" /><application|' "$MAIN/AndroidManifest.xml"
           grep -q 'permission.CAMERA' "$MAIN/AndroidManifest.xml"
-          # jangan gambar di bawah status bar agar tombol menu bisa ditekan
-          find "$MAIN" -name MainActivity.kt -exec sed -i '/enableEdgeToEdge()/d' {} +
+          # MainActivity sendiri: tanpa edge-to-edge, dengan jembatan Bagikan
+          ACT=$(find "$MAIN" -name MainActivity.kt)
+          { grep '^package' "$ACT"; cat android/MainActivity.kt; } > MainActivity.tmp && mv MainActivity.tmp "$ACT"
+          printf '\n-keepclassmembers class * { @android.webkit.JavascriptInterface <methods>; }\n' >> src-tauri/gen/android/app/proguard-rules.pro
+          grep -q 'fileprovider' "$MAIN/AndroidManifest.xml"
           npx tauri android build --apk --target aarch64 armv7
       - name: Tanda tangani APK
         run: |

@@ -34,7 +34,7 @@ pub async fn void_sale(app: tauri::AppHandle, id: String, reason: String, by: St
 pub async fn restore_backup(app: tauri::AppHandle, data: Value) -> Result<(), String> {
     let mut conn = connect(&app).await?;
     let mut tx = conn.begin().await.map_err(e)?;
-    for table in ["DELETE FROM sale_items", "DELETE FROM sales", "DELETE FROM products", "DELETE FROM cash_sessions", "DELETE FROM expenses", "DELETE FROM attendance"] {
+    for table in ["DELETE FROM sale_items", "DELETE FROM sales", "DELETE FROM products", "DELETE FROM cash_sessions", "DELETE FROM expenses", "DELETE FROM attendance", "DELETE FROM orders"] {
         sqlx::query(table).execute(&mut *tx).await.map_err(e)?;
     }
     for p in list(&data, "products") {
@@ -50,6 +50,10 @@ pub async fn restore_backup(app: tauri::AppHandle, data: Value) -> Result<(), St
             sqlx::query("INSERT INTO sale_items(sale_id,product_id,name,unit,price,quantity,cost) VALUES(?,?,?,?,?,?,?)")
                 .bind(s(x, "id")).bind(o(i, "productId")).bind(s(i, "name")).bind(s(i, "unit")).bind(n(i, "price")).bind(f(i, "quantity")).bind(n(i, "cost")).execute(&mut *tx).await.map_err(e)?;
         }
+    }
+    for x in list(&data, "orders") {
+        sqlx::query("INSERT INTO orders(id,created_at,cashier,buyer,note,total,items) VALUES(?,?,?,?,?,?,?)")
+            .bind(s(x, "id")).bind(s(x, "createdAt")).bind(s(x, "cashier")).bind(s(x, "buyer")).bind(s(x, "note")).bind(n(x, "total")).bind(x["items"].to_string()).execute(&mut *tx).await.map_err(e)?;
     }
     for k in list(&data, "sessions") {
         sqlx::query("INSERT INTO cash_sessions(id,opened_at,opened_by,opening,closed_at,closed_by,counted) VALUES(?,?,?,?,?,?,?)")
@@ -67,6 +71,56 @@ pub async fn restore_backup(app: tauri::AppHandle, data: Value) -> Result<(), St
             let text = value.as_str().map(String::from).unwrap_or_else(|| value.to_string());
             sqlx::query("INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").bind(key).bind(text).execute(&mut *tx).await.map_err(e)?;
         }
+    }
+    tx.commit().await.map_err(e)
+}
+
+async fn restock(tx: &mut SqliteConnection, items: &Value) -> Result<(), String> {
+    for i in items.as_array().map(Vec::as_slice).unwrap_or(&[]) {
+        sqlx::query("UPDATE products SET stock=stock+? WHERE id=?").bind(f(i, "quantity")).bind(s(i, "productId")).execute(&mut *tx).await.map_err(e)?;
+    }
+    Ok(())
+}
+
+/// Pesanan WhatsApp: stok dipesankan, omzet belum dicatat.
+#[tauri::command]
+pub async fn create_order(app: tauri::AppHandle, order: Value) -> Result<(), String> {
+    let mut conn = connect(&app).await?;
+    let mut tx = conn.begin().await.map_err(e)?;
+    let mut sum = 0.0;
+    for i in list(&order, "items") {
+        let quantity = f(i, "quantity");
+        if quantity <= 0.0 { return Err("Jumlah tidak valid".into()); }
+        let done = sqlx::query("UPDATE products SET stock=stock-? WHERE id=? AND stock>=? AND available=1")
+            .bind(quantity).bind(s(i, "productId")).bind(quantity).execute(&mut *tx).await.map_err(e)?;
+        if done.rows_affected() != 1 { return Err(format!("Stok tidak cukup untuk {}", s(i, "name"))); }
+        sum += n(i, "price") as f64 * quantity;
+    }
+    if list(&order, "items").is_empty() || sum.round() as i64 != n(&order, "total") { return Err("Total tidak sesuai".into()); }
+    sqlx::query("INSERT INTO orders(id,created_at,cashier,buyer,note,total,items) VALUES(?,?,?,?,?,?,?)")
+        .bind(s(&order, "id")).bind(s(&order, "createdAt")).bind(s(&order, "cashier")).bind(s(&order, "buyer")).bind(s(&order, "note")).bind(n(&order, "total")).bind(order["items"].to_string())
+        .execute(&mut *tx).await.map_err(e)?;
+    tx.commit().await.map_err(e)
+}
+
+/// paid=true mencatat penjualan; paid=false membatalkan dan mengembalikan stok.
+#[tauri::command]
+pub async fn close_order(app: tauri::AppHandle, id: String, paid: bool, at: String) -> Result<(), String> {
+    let mut conn = connect(&app).await?;
+    let mut tx = conn.begin().await.map_err(e)?;
+    let row = sqlx::query("DELETE FROM orders WHERE id=? RETURNING cashier,total,items").bind(&id).fetch_optional(&mut *tx).await.map_err(e)?
+        .ok_or("Pesanan sudah diproses")?;
+    let (cashier, total): (String, i64) = (row.get(0), row.get(1));
+    let items: Value = serde_json::from_str(&row.get::<String, _>(2)).map_err(|x| x.to_string())?;
+    if paid {
+        sqlx::query("INSERT INTO sales(id,created_at,cashier,payment_method,subtotal,total,paid,change_amount) VALUES(?,?,?,'QRIS',?,?,?,0)")
+            .bind(&id).bind(&at).bind(cashier).bind(total).bind(total).bind(total).execute(&mut *tx).await.map_err(e)?;
+        for i in items.as_array().map(Vec::as_slice).unwrap_or(&[]) {
+            sqlx::query("INSERT INTO sale_items(sale_id,product_id,name,unit,price,quantity,cost) VALUES(?,?,?,?,?,?,?)")
+                .bind(&id).bind(s(i, "productId")).bind(s(i, "name")).bind(s(i, "unit")).bind(n(i, "price")).bind(f(i, "quantity")).bind(n(i, "cost")).execute(&mut *tx).await.map_err(e)?;
+        }
+    } else {
+        restock(&mut tx, &items).await?;
     }
     tx.commit().await.map_err(e)
 }

@@ -45,6 +45,7 @@ async function desktopDb() {
       for (const column of ['products ADD COLUMN cost INTEGER NOT NULL DEFAULT 0', 'sale_items ADD COLUMN cost INTEGER NOT NULL DEFAULT 0', 'sales ADD COLUMN voided_at TEXT', 'sales ADD COLUMN voided_by TEXT', 'sales ADD COLUMN void_reason TEXT']) {
         try { await db.execute(`ALTER TABLE ${column}`); } catch (error) { if (!String(error).includes('duplicate column')) throw error; }
       }
+      await db.execute('CREATE TABLE IF NOT EXISTS orders (id TEXT PRIMARY KEY, created_at TEXT NOT NULL, cashier TEXT, buyer TEXT NOT NULL, note TEXT, total INTEGER NOT NULL, items TEXT NOT NULL)');
       await db.execute('CREATE TABLE IF NOT EXISTS expenses (id TEXT PRIMARY KEY, at TEXT NOT NULL, amount INTEGER NOT NULL, note TEXT NOT NULL, by_name TEXT)');
       await db.execute('CREATE TABLE IF NOT EXISTS attendance (id TEXT PRIMARY KEY, user_id TEXT, user_name TEXT, date TEXT NOT NULL, type TEXT NOT NULL, at TEXT NOT NULL, late INTEGER, status TEXT NOT NULL, photo TEXT, UNIQUE(user_id,date,type))');
       await db.execute('CREATE TABLE IF NOT EXISTS cash_sessions (id TEXT PRIMARY KEY, opened_at TEXT NOT NULL, opened_by TEXT, opening INTEGER NOT NULL, closed_at TEXT, closed_by TEXT, counted INTEGER)');
@@ -96,8 +97,9 @@ export async function loadStore() {
   }));
   const sessions = (await db.select('SELECT * FROM cash_sessions ORDER BY opened_at DESC')).map((k) => ({ id: k.id, openedAt: k.opened_at, openedBy: k.opened_by, opening: k.opening, closedAt: k.closed_at, closedBy: k.closed_by, counted: k.counted }));
   const expenses = (await db.select('SELECT * FROM expenses ORDER BY at DESC')).map((x) => ({ id: x.id, at: x.at, amount: x.amount, note: x.note, by: x.by_name }));
+  const orders = (await db.select('SELECT * FROM orders ORDER BY created_at DESC')).map((o) => ({ id: o.id, createdAt: o.created_at, cashier: o.cashier, buyer: o.buyer, note: o.note, total: o.total, items: JSON.parse(o.items) }));
   return {
-    voided: saleList.filter((s) => s.voidedAt), expenses, attendance, sessions, products: products.map((p) => ({ ...p, available: Boolean(p.available), allowFraction: Boolean(p.allow_fraction), wholesaleMin: p.wholesale_min, wholesalePrice: p.wholesale_price })),
+    orders, voided: saleList.filter((s) => s.voidedAt), expenses, attendance, sessions, products: products.map((p) => ({ ...p, available: Boolean(p.available), allowFraction: Boolean(p.allow_fraction), wholesaleMin: p.wholesale_min, wholesalePrice: p.wholesale_price })),
     users: users.map((u) => ({ id: u.id, username: u.username, name: u.name, role: u.role, password_hash: u.password_hash })), sales: saleList.filter((s) => !s.voidedAt), settings: settingsMap
   };
 }
@@ -258,5 +260,31 @@ export async function voidSale(id, reason, by) {
 export async function restoreBackup(data) {
   if (isDesktop()) { await desktopDb(); return invoke('restore_backup', { data }); }
   const state = browserRead();
-  return browserWrite({ ...state, products: data.products, sales: [...data.sales, ...(data.voided || [])], sessions: data.sessions || [], expenses: data.expenses || [], attendance: data.attendance || [], settings: data.settings });
+  return browserWrite({ ...state, products: data.products, sales: [...data.sales, ...(data.voided || [])], sessions: data.sessions || [], orders: data.orders || [], expenses: data.expenses || [], attendance: data.attendance || [], settings: data.settings });
 }
+
+export async function createOrder(order) {
+  if (isDesktop()) { await desktopDb(); return invoke('create_order', { order }); }
+  const state = browserRead();
+  order.items.forEach((i) => {
+    const p = state.products.find((x) => x.id === i.productId);
+    if (!p || Number(p.stock) < i.quantity) throw new Error(`Stok tidak cukup untuk ${i.name}`);
+    p.stock = Number(p.stock) - i.quantity;
+  });
+  state.orders = [order, ...(state.orders || [])];
+  return browserWrite(state);
+}
+
+async function closeOrder(id, paid) {
+  const at = new Date().toISOString();
+  if (isDesktop()) { await desktopDb(); return invoke('close_order', { id, paid, at }); }
+  const state = browserRead();
+  const order = (state.orders || []).find((o) => o.id === id);
+  if (!order) throw new Error('Pesanan sudah diproses');
+  state.orders = state.orders.filter((o) => o.id !== id);
+  if (paid) state.sales = [{ id, createdAt: at, cashier: order.cashier, paymentMethod: 'QRIS', subtotal: order.total, total: order.total, paid: order.total, change: 0, items: order.items }, ...state.sales];
+  else order.items.forEach((i) => { const p = state.products.find((x) => x.id === i.productId); if (p) p.stock = Number(p.stock) + i.quantity; });
+  return browserWrite(state);
+}
+export const payOrder = (id) => closeOrder(id, true);
+export const cancelOrder = (id) => closeOrder(id, false);

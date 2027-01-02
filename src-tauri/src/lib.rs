@@ -30,7 +30,7 @@ pub fn run() {
         .plugin(tauri_plugin_sql::Builder::default().build())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_fs::init())
-        .invoke_handler(tauri::generate_handler![hash_password, verify_password, sale::complete_sale, data::void_sale, data::restore_backup])
+        .invoke_handler(tauri::generate_handler![hash_password, verify_password, sale::complete_sale, data::void_sale, data::restore_backup, data::create_order, data::close_order])
         .run(tauri::generate_context!())
         .expect("Gagal menjalankan UsahaKita Desktop");
 }
