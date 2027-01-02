@@ -217,3 +217,14 @@ export async function reviewAttendance(id, status) {
   const db = await desktopDb();
   await db.execute("UPDATE attendance SET status=?, photo='' WHERE id=?", [status, id]);
 }
+
+export async function updateKasir(id, { name, username, password }) {
+  if (!isDesktop()) {
+    const state = browserRead();
+    state.users = state.users.map((u) => (u.id === id && u.role === 'Kasir' ? { ...u, name, username, password: password || u.password } : u));
+    return browserWrite(state);
+  }
+  const db = await desktopDb();
+  const hash = password ? await invoke('hash_password', { password }) : null;
+  await db.execute("UPDATE users SET name=?, username=?, password_hash=COALESCE(?, password_hash) WHERE id=? AND role='Kasir'", [name, username, hash, id]);
+}
