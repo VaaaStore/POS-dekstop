@@ -26,5 +26,7 @@ export async function exportExcel(state) {
     sales.map((s) => [new Date(s.createdAt).toLocaleString('id-ID'), s.id, s.cashier, s.paymentMethod, Number(s.total)]));
   sheet(book, 'Kas Harian', store, [['Buka', 20], ['Tutup', 20], ['Modal awal', 15, 1], ['Tunai', 15, 1], ['QRIS', 15, 1], ['Uang seharusnya', 18, 1], ['Uang dihitung', 16, 1], ['Selisih', 14, 1]],
     (state.sessions || []).map((k) => { const r = summarize(k, state.sales); return [new Date(k.openedAt).toLocaleString('id-ID'), k.closedAt ? new Date(k.closedAt).toLocaleString('id-ID') : 'Masih buka', k.opening, r.cash, r.qris, r.expected, k.closedAt ? k.counted : '', r.diff ?? '']; }));
+  sheet(book, 'Absensi', store, [['Waktu', 22], ['Nama', 20], ['Jenis', 10], ['Keterangan', 13], ['Status', 12]],
+    (state.attendance || []).map((a) => [new Date(a.at).toLocaleString('id-ID'), a.userName, a.type, a.late ? 'Terlambat' : 'Tepat waktu', a.status]));
   return saveFile(`usahakita-laporan-${new Date().toLocaleDateString('sv')}.xlsx`, await book.xlsx.writeBuffer());
 }

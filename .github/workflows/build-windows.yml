@@ -40,6 +40,12 @@ jobs:
           export NDK_HOME="$ANDROID_NDK_LATEST_HOME"
           npx tauri android init --ci
           npx tauri icon app-icon.png
+          MAIN=src-tauri/gen/android/app/src/main
+          # izin kamera (scan barcode dan selfie)
+          sed -i 's|<application|<uses-permission android:name="android.permission.CAMERA" /><uses-feature android:name="android.hardware.camera" android:required="false" /><application|' "$MAIN/AndroidManifest.xml"
+          grep -q 'permission.CAMERA' "$MAIN/AndroidManifest.xml"
+          # jangan gambar di bawah status bar agar tombol menu bisa ditekan
+          find "$MAIN" -name MainActivity.kt -exec sed -i '/enableEdgeToEdge()/d' {} +
           npx tauri android build --apk --target aarch64 armv7
       - name: Tanda tangani APK
         run: |

@@ -41,6 +41,8 @@ async function desktopDb() {
         name TEXT NOT NULL, unit TEXT NOT NULL, price INTEGER NOT NULL, quantity REAL NOT NULL,
         FOREIGN KEY(sale_id) REFERENCES sales(id)
       )`);
+      try { await db.execute("ALTER TABLE products ADD COLUMN barcode TEXT DEFAULT ''"); } catch { /* kolom sudah ada */ }
+      await db.execute('CREATE TABLE IF NOT EXISTS attendance (id TEXT PRIMARY KEY, user_id TEXT, user_name TEXT, date TEXT NOT NULL, type TEXT NOT NULL, at TEXT NOT NULL, late INTEGER, status TEXT NOT NULL, photo TEXT, UNIQUE(user_id,date,type))');
       await db.execute('CREATE TABLE IF NOT EXISTS cash_sessions (id TEXT PRIMARY KEY, opened_at TEXT NOT NULL, opened_by TEXT, opening INTEGER NOT NULL, closed_at TEXT, closed_by TEXT, counted INTEGER)');
       await db.execute(`CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL)`);
       const users = await db.select('SELECT COUNT(*) AS count FROM users');
@@ -58,14 +60,22 @@ async function desktopDb() {
 }
 
 async function upsertProductSql(db, p) {
-  await db.execute(`INSERT INTO products(id,name,category,unit,price,stock,available,allow_fraction,wholesale_min,wholesale_price,description,photo)
-    VALUES(?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET name=excluded.name,category=excluded.category,unit=excluded.unit,price=excluded.price,stock=excluded.stock,available=excluded.available,allow_fraction=excluded.allow_fraction,wholesale_min=excluded.wholesale_min,wholesale_price=excluded.wholesale_price,description=excluded.description,photo=excluded.photo`,
-  [p.id, p.name, p.category, p.unit, p.price, p.stock, p.available ? 1 : 0, p.allowFraction ? 1 : 0, p.wholesaleMin || 0, p.wholesalePrice || 0, p.description || '', p.photo || '']);
+  await db.execute(`INSERT INTO products(id,name,category,unit,price,stock,available,allow_fraction,wholesale_min,wholesale_price,description,photo,barcode)
+    VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET barcode=excluded.barcode,name=excluded.name,category=excluded.category,unit=excluded.unit,price=excluded.price,stock=excluded.stock,available=excluded.available,allow_fraction=excluded.allow_fraction,wholesale_min=excluded.wholesale_min,wholesale_price=excluded.wholesale_price,description=excluded.description,photo=excluded.photo`,
+  [p.id, p.name, p.category, p.unit, p.price, p.stock, p.available ? 1 : 0, p.allowFraction ? 1 : 0, p.wholesaleMin || 0, p.wholesalePrice || 0, p.description || '', p.photo || '', p.barcode || '']);
 }
 
 export async function loadStore() {
-  if (!isDesktop()) return browserRead();
+  const limit = (days) => new Date(Date.now() - days * 864e5).toISOString();
+  if (!isDesktop()) {
+    const state = browserRead();
+    state.attendance = (state.attendance || []).filter((a) => a.at >= limit(30)).map((a) => (a.at < limit(7) ? { ...a, photo: '' } : a));
+    browserWrite(state); return state;
+  }
   const db = await desktopDb();
+  await db.execute('DELETE FROM attendance WHERE at < ?', [limit(30)]);
+  await db.execute("UPDATE attendance SET photo='' WHERE at < ?", [limit(7)]);
+  const attendance = (await db.select('SELECT * FROM attendance ORDER BY at DESC')).map((a) => ({ id: a.id, userId: a.user_id, userName: a.user_name, date: a.date, type: a.type, at: a.at, late: Boolean(a.late), status: a.status, photo: a.photo }));
   const [products, users, sales, settings, items] = await Promise.all([
     db.select('SELECT * FROM products ORDER BY name'), db.select('SELECT * FROM users ORDER BY name'),
     db.select('SELECT * FROM sales ORDER BY created_at DESC'), db.select('SELECT * FROM settings'),
@@ -80,7 +90,7 @@ export async function loadStore() {
   }));
   const sessions = (await db.select('SELECT * FROM cash_sessions ORDER BY opened_at DESC')).map((k) => ({ id: k.id, openedAt: k.opened_at, openedBy: k.opened_by, opening: k.opening, closedAt: k.closed_at, closedBy: k.closed_by, counted: k.counted }));
   return {
-    sessions, products: products.map((p) => ({ ...p, available: Boolean(p.available), allowFraction: Boolean(p.allow_fraction), wholesaleMin: p.wholesale_min, wholesalePrice: p.wholesale_price })),
+    attendance, sessions, products: products.map((p) => ({ ...p, available: Boolean(p.available), allowFraction: Boolean(p.allow_fraction), wholesaleMin: p.wholesale_min, wholesalePrice: p.wholesale_price })),
     users: users.map((u) => ({ id: u.id, username: u.username, name: u.name, role: u.role, password_hash: u.password_hash })), sales: saleList, settings: settingsMap
   };
 }
@@ -161,7 +171,7 @@ export async function removeUser(id) {
 }
 
 export function exportStore(state) {
-  const safeState = { ...state, users: (state.users || []).map(({ password, password_hash, ...user }) => user) };
+  const safeState = { ...state, attendance: (state.attendance || []).map(({ photo, ...a }) => a), users: (state.users || []).map(({ password, password_hash, ...user }) => user) };
   return saveFile(`usahakita-backup-${new Date().toLocaleDateString('sv')}.json`, JSON.stringify(safeState, null, 2));
 }
 
@@ -186,4 +196,24 @@ export async function closeSession(id, counted, by) {
   }
   const db = await desktopDb();
   await db.execute('UPDATE cash_sessions SET closed_at=?, closed_by=?, counted=? WHERE id=? AND closed_at IS NULL', [closedAt, by, counted, id]);
+}
+
+export async function addAttendance(entry) {
+  const row = { id: `ABS-${Date.now()}`, at: new Date().toISOString(), status: 'menunggu', ...entry };
+  if (!isDesktop()) {
+    const state = browserRead(); state.attendance ||= [];
+    if (state.attendance.some((a) => a.userId === row.userId && a.date === row.date && a.type === row.type)) throw new Error('Sudah absen');
+    state.attendance.unshift(row); return browserWrite(state);
+  }
+  const db = await desktopDb();
+  await db.execute('INSERT INTO attendance(id,user_id,user_name,date,type,at,late,status,photo) VALUES(?,?,?,?,?,?,?,?,?)', [row.id, row.userId, row.userName, row.date, row.type, row.at, row.late ? 1 : 0, row.status, row.photo]);
+}
+
+// Foto dihapus setelah ditinjau; data absensinya tetap ada.
+export async function reviewAttendance(id, status) {
+  if (!isDesktop()) {
+    const state = browserRead(); state.attendance = (state.attendance || []).map((a) => (a.id === id ? { ...a, status, photo: '' } : a)); return browserWrite(state);
+  }
+  const db = await desktopDb();
+  await db.execute("UPDATE attendance SET status=?, photo='' WHERE id=?", [status, id]);
 }
