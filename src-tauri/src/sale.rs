@@ -38,8 +38,8 @@ pub async fn complete_sale(app: tauri::AppHandle, sale: Sale) -> Result<(), Stri
         .bind(&sale.id).bind(&sale.created_at).bind(&sale.cashier).bind(&sale.payment_method)
         .bind(total).bind(total).bind(sale.paid).bind(sale.paid - total).execute(&mut *tx).await.map_err(e)?;
     for i in &sale.items {
-        sqlx::query("INSERT INTO sale_items(sale_id,product_id,name,unit,price,quantity) VALUES(?,?,?,?,?,?)")
-            .bind(&sale.id).bind(&i.product_id).bind(&i.name).bind(&i.unit).bind(i.price).bind(i.quantity)
+        sqlx::query("INSERT INTO sale_items(sale_id,product_id,name,unit,price,quantity,cost) VALUES(?,?,?,?,?,?,COALESCE((SELECT cost FROM products WHERE id=?),0))")
+            .bind(&sale.id).bind(&i.product_id).bind(&i.name).bind(&i.unit).bind(i.price).bind(i.quantity).bind(&i.product_id)
             .execute(&mut *tx).await.map_err(e)?;
     }
     tx.commit().await.map_err(e)

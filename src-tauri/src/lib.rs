@@ -1,3 +1,4 @@
+mod data;
 mod sale;
 use argon2::password_hash::{PasswordHash, PasswordHasher, PasswordVerifier, SaltString};
 use rand_core::OsRng;
@@ -29,7 +30,7 @@ pub fn run() {
         .plugin(tauri_plugin_sql::Builder::default().build())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_fs::init())
-        .invoke_handler(tauri::generate_handler![hash_password, verify_password, sale::complete_sale])
+        .invoke_handler(tauri::generate_handler![hash_password, verify_password, sale::complete_sale, data::void_sale, data::restore_backup])
         .run(tauri::generate_context!())
         .expect("Gagal menjalankan UsahaKita Desktop");
 }

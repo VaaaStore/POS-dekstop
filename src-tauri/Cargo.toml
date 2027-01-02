@@ -1,6 +1,6 @@
 [package]
 name = "ruangkasir-desktop"
-version = "1.2.0"
+version = "1.3.0"
 description = "UsahaKita Desktop POS"
 authors = ["UsahaKita POS Builder"]
 edition = "2021"

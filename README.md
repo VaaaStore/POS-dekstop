@@ -32,6 +32,7 @@ Kebutuhan: Windows 10/11 64-bit dan WebView2 Runtime (umumnya sudah ada).
 - Pengelolaan produk, stok, dan akun kasir.
 - Foto produk, scan barcode (scanner USB atau kamera), kode transaksi `VST-`, dan salin struk.
 - Absensi selfie dengan jadwal per kasir; data disimpan 30 hari.
+- Restore backup, pengeluaran kas, harga beli dan laba kotor, pembatalan transaksi, tombol uang cepat.
 - Kas harian: modal awal, penjualan tunai dan QRIS, uang akhir, dan selisih.
 - Riwayat, laporan, ekspor Excel (A4) dan CSV, serta backup JSON.
 - Versi Android (APK): data tersimpan per HP dan belum tersinkron dengan laptop; cetak struk belum didukung.

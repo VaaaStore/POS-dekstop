@@ -42,6 +42,10 @@ async function desktopDb() {
         FOREIGN KEY(sale_id) REFERENCES sales(id)
       )`);
       try { await db.execute("ALTER TABLE products ADD COLUMN barcode TEXT DEFAULT ''"); } catch { /* kolom sudah ada */ }
+      for (const column of ['products ADD COLUMN cost INTEGER NOT NULL DEFAULT 0', 'sale_items ADD COLUMN cost INTEGER NOT NULL DEFAULT 0', 'sales ADD COLUMN voided_at TEXT', 'sales ADD COLUMN voided_by TEXT', 'sales ADD COLUMN void_reason TEXT']) {
+        try { await db.execute(`ALTER TABLE ${column}`); } catch (error) { if (!String(error).includes('duplicate column')) throw error; }
+      }
+      await db.execute('CREATE TABLE IF NOT EXISTS expenses (id TEXT PRIMARY KEY, at TEXT NOT NULL, amount INTEGER NOT NULL, note TEXT NOT NULL, by_name TEXT)');
       await db.execute('CREATE TABLE IF NOT EXISTS attendance (id TEXT PRIMARY KEY, user_id TEXT, user_name TEXT, date TEXT NOT NULL, type TEXT NOT NULL, at TEXT NOT NULL, late INTEGER, status TEXT NOT NULL, photo TEXT, UNIQUE(user_id,date,type))');
       await db.execute('CREATE TABLE IF NOT EXISTS cash_sessions (id TEXT PRIMARY KEY, opened_at TEXT NOT NULL, opened_by TEXT, opening INTEGER NOT NULL, closed_at TEXT, closed_by TEXT, counted INTEGER)');
       await db.execute(`CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL)`);
@@ -60,9 +64,9 @@ async function desktopDb() {
 }
 
 async function upsertProductSql(db, p) {
-  await db.execute(`INSERT INTO products(id,name,category,unit,price,stock,available,allow_fraction,wholesale_min,wholesale_price,description,photo,barcode)
-    VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET barcode=excluded.barcode,name=excluded.name,category=excluded.category,unit=excluded.unit,price=excluded.price,stock=excluded.stock,available=excluded.available,allow_fraction=excluded.allow_fraction,wholesale_min=excluded.wholesale_min,wholesale_price=excluded.wholesale_price,description=excluded.description,photo=excluded.photo`,
-  [p.id, p.name, p.category, p.unit, p.price, p.stock, p.available ? 1 : 0, p.allowFraction ? 1 : 0, p.wholesaleMin || 0, p.wholesalePrice || 0, p.description || '', p.photo || '', p.barcode || '']);
+  await db.execute(`INSERT INTO products(id,name,category,unit,price,stock,available,allow_fraction,wholesale_min,wholesale_price,description,photo,barcode,cost)
+    VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET cost=excluded.cost,barcode=excluded.barcode,name=excluded.name,category=excluded.category,unit=excluded.unit,price=excluded.price,stock=excluded.stock,available=excluded.available,allow_fraction=excluded.allow_fraction,wholesale_min=excluded.wholesale_min,wholesale_price=excluded.wholesale_price,description=excluded.description,photo=excluded.photo`,
+  [p.id, p.name, p.category, p.unit, p.price, p.stock, p.available ? 1 : 0, p.allowFraction ? 1 : 0, p.wholesaleMin || 0, p.wholesalePrice || 0, p.description || '', p.photo || '', p.barcode || '', Number(p.cost) || 0]);
 }
 
 export async function loadStore() {
@@ -70,7 +74,9 @@ export async function loadStore() {
   if (!isDesktop()) {
     const state = browserRead();
     state.attendance = (state.attendance || []).filter((a) => a.at >= limit(30)).map((a) => (a.at < limit(7) ? { ...a, photo: '' } : a));
-    browserWrite(state); return state;
+    browserWrite(state);
+    const all = state.sales || [];
+    return { ...state, sales: all.filter((s) => !s.voidedAt), voided: all.filter((s) => s.voidedAt) };
   }
   const db = await desktopDb();
   await db.execute('DELETE FROM attendance WHERE at < ?', [limit(30)]);
@@ -85,13 +91,14 @@ export async function loadStore() {
   settings.forEach((s) => { settingsMap[s.key] = s.value; });
   const saleList = sales.map((s) => ({
     id: s.id, createdAt: s.created_at, cashier: s.cashier, paymentMethod: s.payment_method,
-    subtotal: s.subtotal, total: s.total, paid: s.paid, change: s.change_amount,
-    items: items.filter((i) => i.sale_id === s.id).map((i) => ({ productId: i.product_id, name: i.name, unit: i.unit, price: i.price, quantity: i.quantity }))
+    voidedAt: s.voided_at, voidedBy: s.voided_by, voidReason: s.void_reason, subtotal: s.subtotal, total: s.total, paid: s.paid, change: s.change_amount,
+    items: items.filter((i) => i.sale_id === s.id).map((i) => ({ productId: i.product_id, name: i.name, unit: i.unit, price: i.price, quantity: i.quantity, cost: i.cost }))
   }));
   const sessions = (await db.select('SELECT * FROM cash_sessions ORDER BY opened_at DESC')).map((k) => ({ id: k.id, openedAt: k.opened_at, openedBy: k.opened_by, opening: k.opening, closedAt: k.closed_at, closedBy: k.closed_by, counted: k.counted }));
+  const expenses = (await db.select('SELECT * FROM expenses ORDER BY at DESC')).map((x) => ({ id: x.id, at: x.at, amount: x.amount, note: x.note, by: x.by_name }));
   return {
-    attendance, sessions, products: products.map((p) => ({ ...p, available: Boolean(p.available), allowFraction: Boolean(p.allow_fraction), wholesaleMin: p.wholesale_min, wholesalePrice: p.wholesale_price })),
-    users: users.map((u) => ({ id: u.id, username: u.username, name: u.name, role: u.role, password_hash: u.password_hash })), sales: saleList, settings: settingsMap
+    voided: saleList.filter((s) => s.voidedAt), expenses, attendance, sessions, products: products.map((p) => ({ ...p, available: Boolean(p.available), allowFraction: Boolean(p.allow_fraction), wholesaleMin: p.wholesale_min, wholesalePrice: p.wholesale_price })),
+    users: users.map((u) => ({ id: u.id, username: u.username, name: u.name, role: u.role, password_hash: u.password_hash })), sales: saleList.filter((s) => !s.voidedAt), settings: settingsMap
   };
 }
 
@@ -227,4 +234,29 @@ export async function updateKasir(id, { name, username, password }) {
   const db = await desktopDb();
   const hash = password ? await invoke('hash_password', { password }) : null;
   await db.execute("UPDATE users SET name=?, username=?, password_hash=COALESCE(?, password_hash) WHERE id=? AND role='Kasir'", [name, username, hash, id]);
+}
+
+export async function addExpense(amount, note, by) {
+  const row = { id: `KLR-${Date.now()}`, at: new Date().toISOString(), amount, note, by };
+  if (!isDesktop()) { const state = browserRead(); state.expenses = [row, ...(state.expenses || [])]; return browserWrite(state); }
+  const db = await desktopDb();
+  await db.execute('INSERT INTO expenses(id,at,amount,note,by_name) VALUES(?,?,?,?,?)', [row.id, row.at, amount, note, by]);
+}
+
+export async function voidSale(id, reason, by) {
+  const at = new Date().toISOString();
+  if (isDesktop()) { await desktopDb(); return invoke('void_sale', { id, reason, by, at }); }
+  const state = browserRead();
+  const sale = state.sales.find((s) => s.id === id);
+  const closed = (state.sessions || []).some((k) => k.closedAt && sale.createdAt >= k.openedAt && sale.createdAt <= k.closedAt);
+  if (!sale || sale.voidedAt || closed) throw new Error('Sudah dibatalkan atau kasnya sudah ditutup');
+  Object.assign(sale, { voidedAt: at, voidedBy: by, voidReason: reason });
+  sale.items.forEach((i) => { const p = state.products.find((x) => x.id === i.productId); if (p) p.stock = Number(p.stock) + Number(i.quantity); });
+  return browserWrite(state);
+}
+
+export async function restoreBackup(data) {
+  if (isDesktop()) { await desktopDb(); return invoke('restore_backup', { data }); }
+  const state = browserRead();
+  return browserWrite({ ...state, products: data.products, sales: [...data.sales, ...(data.voided || [])], sessions: data.sessions || [], expenses: data.expenses || [], attendance: data.attendance || [], settings: data.settings });
 }
